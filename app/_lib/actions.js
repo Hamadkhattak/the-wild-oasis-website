@@ -1,10 +1,15 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { auth, signIn, signOut } from "./auth";
-import { supabase } from "./supabase";
-import { getBookings } from "./data-service";
 import { redirect } from "next/navigation";
+import { auth, signIn, signOut } from "./auth";
+import { getBookings } from "./data-service";
+import { getDemoStore } from "./demo-data";
+import { supabase } from "./supabase";
+
+const hasGoogleAuth = Boolean(
+  process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET
+);
 
 export async function updateGuest(formData) {
   const session = await auth();
@@ -17,7 +22,18 @@ export async function updateGuest(formData) {
     throw new Error("Please provide a valid national ID");
 
   const updateData = { nationality, countryFlag, nationalID };
-  const { data, error } = await supabase
+
+  if (!supabase) {
+    const store = getDemoStore();
+    const guest = store.guests.find((g) => g.id === Number(session.user.guestId));
+    if (guest) {
+      Object.assign(guest, updateData);
+    }
+    revalidatePath("/account/profile");
+    return;
+  }
+
+  const { error } = await supabase
     .from("guests")
     .update(updateData)
     .eq("id", session.user.guestId);
@@ -27,8 +43,13 @@ export async function updateGuest(formData) {
   }
   revalidatePath("/account/profile");
 }
+
 export async function signInAction() {
-  await signIn("google", { redirectTo: "/account" });
+  if (hasGoogleAuth) {
+    await signIn("google", { redirectTo: "/account" });
+  } else {
+    await signIn("demo", { redirectTo: "/account" });
+  }
 }
 
 export async function createBooking(bookingData, formData) {
@@ -47,6 +68,28 @@ export async function createBooking(bookingData, formData) {
     status: "unconfirmed",
   };
 
+  if (!supabase) {
+    const store = getDemoStore();
+    store.bookings.push({
+      id: store.nextBookingId++,
+      created_at: new Date().toISOString(),
+      ...newBooking,
+      cabinId: Number(newBooking.cabinId),
+      guestId: Number(newBooking.guestId),
+      startDate:
+        newBooking.startDate instanceof Date
+          ? newBooking.startDate.toISOString()
+          : newBooking.startDate,
+      endDate:
+        newBooking.endDate instanceof Date
+          ? newBooking.endDate.toISOString()
+          : newBooking.endDate,
+    });
+    revalidatePath(`/cabins/${bookingData.cabinId}`);
+    revalidatePath("/account/reservations");
+    redirect("/cabins/thankyou");
+  }
+
   const { error } = await supabase.from("bookings").insert([newBooking]);
 
   if (error) throw new Error("Booking could not be created");
@@ -54,15 +97,22 @@ export async function createBooking(bookingData, formData) {
 
   redirect("/cabins/thankyou");
 }
+
 export async function deleteBooking(bookingId) {
   const session = await auth();
   if (!session) throw new Error("You must be logged in");
 
   const guestBookings = await getBookings(session.user.guestId);
   const guestBookingIds = guestBookings.map((booking) => booking.id);
-  console.log(guestBookingIds, bookingId);
   if (!guestBookingIds.includes(bookingId))
     throw new Error("You are not allowed to delete this booking");
+
+  if (!supabase) {
+    const store = getDemoStore();
+    store.bookings = store.bookings.filter((b) => b.id !== Number(bookingId));
+    revalidatePath("/account/reservations");
+    return;
+  }
 
   const { error } = await supabase
     .from("bookings")
@@ -73,12 +123,12 @@ export async function deleteBooking(bookingId) {
 
   revalidatePath("/account/reservations");
 }
+
 export async function signOutAction() {
   await signOut({ redirectTo: "/" });
 }
 
 export async function updateBooking(formData) {
-  // console.log(formData);
   const bookingId = formData.get("bookingId");
   const numGuests = formData.get("numGuests");
   const observations = formData.get("observations");
@@ -87,9 +137,21 @@ export async function updateBooking(formData) {
 
   const guestBookings = await getBookings(session.user.guestId);
   const guestBookingIds = guestBookings.map((booking) => booking.id);
-  // console.log(guestBookingIds, bookingId);
   if (!guestBookingIds.includes(Number(bookingId)))
     throw new Error("You are not allowed to edit this booking");
+
+  if (!supabase) {
+    const store = getDemoStore();
+    const booking = store.bookings.find((b) => b.id === Number(bookingId));
+    if (booking) {
+      booking.numGuests = Number(numGuests);
+      booking.observations = observations;
+    }
+    revalidatePath("/account/reservations");
+    revalidatePath(`/account/reservations/edit/${bookingId}`);
+    redirect("/account/reservations");
+  }
+
   const { error } = await supabase
     .from("bookings")
     .update({ numGuests, observations })

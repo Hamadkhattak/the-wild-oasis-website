@@ -1,17 +1,22 @@
 import { eachDayOfInterval } from "date-fns";
-import { supabase } from "./supabase";
 import { notFound } from "next/navigation";
+import { FALLBACK_COUNTRIES, getDemoStore } from "./demo-data";
+import { supabase } from "./supabase";
+
 /////////////
 // GET
 
 export async function getCabin(id) {
+  if (!supabase) {
+    const store = getDemoStore();
+    return store.cabins.find((c) => c.id === Number(id)) || null;
+  }
+
   const { data, error } = await supabase
     .from("cabins")
     .select("*")
     .eq("id", id)
     .single();
-
-  // For testing
 
   if (error) {
     console.error(error);
@@ -21,6 +26,13 @@ export async function getCabin(id) {
 }
 
 export async function getCabinPrice(id) {
+  if (!supabase) {
+    const store = getDemoStore();
+    const cabin = store.cabins.find((c) => c.id === Number(id));
+    if (!cabin) notFound();
+    return { regularPrice: cabin.regularPrice, discount: cabin.discount };
+  }
+
   const { data, error } = await supabase
     .from("cabins")
     .select("regularPrice, discount")
@@ -36,6 +48,11 @@ export async function getCabinPrice(id) {
 }
 
 export const getCabins = async function () {
+  if (!supabase) {
+    const store = getDemoStore();
+    return [...store.cabins].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   const { data, error } = await supabase
     .from("cabins")
     .select("id, name, maxCapacity, regularPrice, discount, image")
@@ -52,19 +69,29 @@ export const getCabins = async function () {
 
 // Guests are uniquely identified by their email address
 export async function getGuest(email) {
-  const { data, error } = await supabase
+  if (!supabase) {
+    const store = getDemoStore();
+    return store.guests.find((g) => g.email === email) || null;
+  }
+
+  const { data } = await supabase
     .from("guests")
     .select("*")
     .eq("email", email)
     .single();
 
-  // No error here! We handle the possibility of no guest in the sign in callback
   return data;
 }
 
 export async function getBooking(id) {
-  // console.log(id);
-  const { data, error, count } = await supabase
+  if (!supabase) {
+    const store = getDemoStore();
+    const booking = store.bookings.find((b) => b.id === Number(id));
+    if (!booking) throw new Error("Booking could not get loaded");
+    return booking;
+  }
+
+  const { data, error } = await supabase
     .from("bookings")
     .select("*")
     .eq("id", id)
@@ -79,9 +106,30 @@ export async function getBooking(id) {
 }
 
 export async function getBookings(guestId) {
-  const { data, error, count } = await supabase
+  if (!supabase) {
+    const store = getDemoStore();
+    return store.bookings
+      .filter((b) => b.guestId === Number(guestId))
+      .sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)))
+      .map((b) => {
+        const cabin = store.cabins.find((c) => c.id === b.cabinId);
+        return {
+          id: b.id,
+          created_at: b.created_at,
+          startDate: b.startDate,
+          endDate: b.endDate,
+          numNights: b.numNights,
+          numGuests: b.numGuests,
+          totalPrice: b.totalPrice,
+          guestId: b.guestId,
+          cabinId: b.cabinId,
+          cabins: cabin ? { name: cabin.name, image: cabin.image } : { name: "Unknown", image: "/cabins/cabin-001.jpg" },
+        };
+      });
+  }
+
+  const { data, error } = await supabase
     .from("bookings")
-    // We actually also need data on the cabins as well. But let's ONLY take the data that we actually need, in order to reduce downloaded data.
     .select(
       "id, created_at, startDate, endDate, numNights, numGuests, totalPrice, guestId, cabinId, cabins(name, image)"
     )
@@ -99,21 +147,36 @@ export async function getBookings(guestId) {
 export async function getBookedDatesByCabinId(cabinId) {
   let today = new Date();
   today.setUTCHours(0, 0, 0, 0);
-  today = today.toISOString();
+  const todayIso = today.toISOString();
 
-  // Getting all bookings
+  if (!supabase) {
+    const store = getDemoStore();
+    const relevant = store.bookings.filter(
+      (b) =>
+        b.cabinId === Number(cabinId) &&
+        (b.startDate >= todayIso || b.status === "checked-in")
+    );
+    return relevant
+      .map((booking) =>
+        eachDayOfInterval({
+          start: new Date(booking.startDate),
+          end: new Date(booking.endDate),
+        })
+      )
+      .flat();
+  }
+
   const { data, error } = await supabase
     .from("bookings")
     .select("*")
     .eq("cabinId", cabinId)
-    .or(`startDate.gte.${today},status.eq.checked-in`);
+    .or(`startDate.gte.${todayIso},status.eq.checked-in`);
 
   if (error) {
     console.error(error);
     throw new Error("Bookings could not get loaded");
   }
 
-  // Converting to actual dates to be displayed in the date picker
   const bookedDates = data
     .map((booking) => {
       return eachDayOfInterval({
@@ -127,6 +190,10 @@ export async function getBookedDatesByCabinId(cabinId) {
 }
 
 export async function getSettings() {
+  if (!supabase) {
+    return { ...getDemoStore().settings };
+  }
+
   const { data, error } = await supabase.from("settings").select("*").single();
 
   if (error) {
@@ -142,10 +209,13 @@ export async function getCountries() {
     const res = await fetch(
       "https://restcountries.com/v2/all?fields=name,flag"
     );
+    if (!res.ok) return FALLBACK_COUNTRIES;
     const countries = await res.json();
-    return countries;
+    return Array.isArray(countries) && countries.length > 0
+      ? countries
+      : FALLBACK_COUNTRIES;
   } catch {
-    throw new Error("Could not fetch countries");
+    return FALLBACK_COUNTRIES;
   }
 }
 
@@ -153,6 +223,16 @@ export async function getCountries() {
 // CREATE
 
 export async function createGuest(newGuest) {
+  if (!supabase) {
+    const store = getDemoStore();
+    const guest = {
+      id: store.nextGuestId++,
+      ...newGuest,
+    };
+    store.guests.push(guest);
+    return guest;
+  }
+
   const { data, error } = await supabase.from("guests").insert([newGuest]);
 
   if (error) {
@@ -164,10 +244,20 @@ export async function createGuest(newGuest) {
 }
 
 export async function createBooking(newBooking) {
+  if (!supabase) {
+    const store = getDemoStore();
+    const booking = {
+      id: store.nextBookingId++,
+      created_at: new Date().toISOString(),
+      ...newBooking,
+    };
+    store.bookings.push(booking);
+    return booking;
+  }
+
   const { data, error } = await supabase
     .from("bookings")
     .insert([newBooking])
-    // So that the newly created object gets returned!
     .select()
     .single();
 
@@ -178,52 +268,3 @@ export async function createBooking(newBooking) {
 
   return data;
 }
-/*  
-/////////////
-// UPDATE
-
-// The updatedFields is an object which should ONLY contain the updated data
-export async function updateGuest(id, updatedFields) {
-  const { data, error } = await supabase
-    .from("guests")
-    .update(updatedFields)
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (error) {
-    console.error(error);
-    throw new Error("Guest could not be updated");
-  }
-  return data;
-}
-
-export async function updateBooking(id, updatedFields) {
-  const { data, error } = await supabase
-    .from("bookings")
-    .update(updatedFields)
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (error) {
-    console.error(error);
-    throw new Error("Booking could not be updated");
-  }
-  return data;
-}
-
-/////////////
-// DELETE
-
-export async function deleteBooking(id) {
-  const { data, error } = await supabase.from("bookings").delete().eq("id", id);
-
-  if (error) {
-    console.error(error);
-    throw new Error("Booking could not be deleted");
-  }
-  return data;
-}
-
-*/

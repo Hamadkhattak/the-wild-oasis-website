@@ -1,16 +1,26 @@
 import { signInAction } from "../_lib/actions";
 
+const hasGoogleAuth = Boolean(
+  process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET
+);
+
 function SignInButton() {
   return (
     <form action={signInAction}>
-      <button className="flex items-center gap-6 text-lg border border-primary-300 px-10 py-4 font-medium">
-        <img
-          src="https://authjs.dev/img/providers/google.svg"
-          alt="Google logo"
-          height="24"
-          width="24"
-        />
-        <span>Continue with Google</span>
+      <button className="flex items-center gap-6 text-lg border border-primary-300 px-10 py-4 font-medium hover:bg-primary-900 transition-colors">
+        {hasGoogleAuth ? (
+          <>
+            <img
+              src="https://authjs.dev/img/providers/google.svg"
+              alt="Google logo"
+              height="24"
+              width="24"
+            />
+            <span>Continue with Google</span>
+          </>
+        ) : (
+          <span>Continue as Demo Guest</span>
+        )}
       </button>
     </form>
   );
